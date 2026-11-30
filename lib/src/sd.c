@@ -9,7 +9,6 @@
 #include "sd_ll.h"
 #include "spi_ll.h"
 #include "delay.h"
-#include "shell.h"
 #include <stdio.h>
 #include <inttypes.h>
 
@@ -40,6 +39,12 @@
 /** SD write single block command */
 #define CMD_WRITE_SINGLE_BLOCK 0x18
 
+/** SD read multiple blocks command */
+#define CMD_READ_MULTIPLE_BLOCK  0x12
+
+/** SD stop transmission command */
+#define CMD_STOP_TRANSMISSION    0x0C
+
 /** SDHC set OP cond */
 #define CMD_SEND_OP_COND       0x01
 
@@ -58,16 +63,7 @@
 /** SD illegal command */
 #define ILLEGAL_CMD            (1 << 2)
 
-/** SD card type 1 */
-#define SD_1                   (1 << 0)
-
-/** SD card type 2 */
-#define SD_2                   (1 << 1)
-
-/** SDHC card type */
-#define SD_HC                  (1 << 2)
-
-static void _sd_command_start(u8 cmd, u32 arg)
+static void _sd_command_start(uint8_t cmd, uint32_t arg)
 {
 	spi_ll_xchg(0xFF);
 	spi_ll_xchg(0x40 | cmd);
@@ -77,9 +73,9 @@ static void _sd_command_start(u8 cmd, u32 arg)
 	spi_ll_xchg((arg >> 0) & 0xFF);
 }
 
-static u8 _sd_command(u8 cmd, u32 arg)
+static uint8_t _sd_command(uint8_t cmd, uint32_t arg)
 {
-	u8 i, response;
+	uint8_t i, response;
 	_sd_command_start(cmd, arg);
 	switch(cmd)
 	{
@@ -100,9 +96,9 @@ static u8 _sd_command(u8 cmd, u32 arg)
 	return response;
 }
 
-static SD_Status _sd_command_try(u8 cmd, u32 arg)
+static int _sd_command_try(uint8_t cmd, uint32_t arg)
 {
-	u8 i, response;
+	uint8_t i, response;
 	_sd_command_start(cmd, arg);
 	spi_ll_xchg(0xFF);
 	for(i = 0; ; ++i)
@@ -129,11 +125,11 @@ static SD_Status _sd_command_try(u8 cmd, u32 arg)
 }
 
 
-SD_Status _sd_init(SD *sd)
+int _sd_init(SD *sd)
 {
-	u8r response;
-	u16r i;
-	u32r arg;
+	uint8_t response;
+	uint16_t i;
+	uint32_t arg;
 
 	sd_ll_deselect();
 	spi_ll_slow();
@@ -245,10 +241,10 @@ SD_Status _sd_init(SD *sd)
 	return SD_SUCCESS;
 }
 
-SD_Status _sd_info(SD *sd)
+int _sd_info(SD *sd)
 {
-	u8 i, b, csd_read_bl_len, csd_c_size_mult, csd_structure;
-	u16 j, csd_c_size;
+	uint8_t i, b, csd_read_bl_len, csd_c_size_mult, csd_structure;
+	uint16_t j, csd_c_size;
 
 	sd->Serial = 0;
 	sd->Manufacturer = 0;
@@ -293,6 +289,7 @@ SD_Status _sd_info(SD *sd)
 			break;
 
 		case 8:
+			sd->ProductName[5] = '\0';
 			sd->Revision = b;
 			break;
 
@@ -300,7 +297,7 @@ SD_Status _sd_info(SD *sd)
 		case 10:
 		case 11:
 		case 12:
-			sd->Serial |= (u32)b << ((12 - i) * 8);
+			sd->Serial |= (uint32_t)b << ((12 - i) * 8);
 			break;
 
 		case 13:
@@ -353,7 +350,7 @@ SD_Status _sd_info(SD *sd)
 					csd_c_size <<= 8;
 					csd_c_size |= b;
 					++csd_c_size;
-					sd->Capacity = (u32)csd_c_size << 10;
+					sd->Capacity = (uint32_t)csd_c_size << 10;
 				}
 			}
 			else if(csd_structure == 0x00)
@@ -386,7 +383,7 @@ SD_Status _sd_info(SD *sd)
 
 				case 10:
 					csd_c_size_mult |= b >> 7;
-					sd->Capacity = ((u32)csd_c_size <<
+					sd->Capacity = ((uint32_t)csd_c_size <<
 						(csd_c_size_mult + csd_read_bl_len + 2)) >> 9;
 					break;
 				}
@@ -398,9 +395,9 @@ SD_Status _sd_info(SD *sd)
 	return SD_SUCCESS;
 }
 
-SD_Status sd_init(SD *sd)
+int sd_init(SD *sd)
 {
-	SD_Status ret;
+	int ret;
 
 	ret = _sd_init(sd);
 	if(ret) { return ret; }
@@ -411,42 +408,6 @@ SD_Status sd_init(SD *sd)
 	return 0;
 }
 
-void sd_info_print(SD *sd)
-{
-	char buf[64];
-
-	sprintf(buf, "Card Type        : %s\n",
-		sd->CardType & SD_HC ? "SDHC" : "SD");
-	shell_print(buf);
-
-	sprintf(buf, "Manufacturer ID  : %02x\n",
-		sd->Manufacturer);
-	shell_print(buf);
-
-	sprintf(buf, "OEM              : %s\n",
-		sd->OEM);
-	shell_print(buf);
-
-	sprintf(buf, "Product Name     : %s\n",
-		sd->ProductName);
-	shell_print(buf);
-
-	sprintf(buf, "Revision         : %c.%c\n",
-		(sd->Revision >> 4) + '0', (sd->Revision & 0x0F) + '0');
-	shell_print(buf);
-
-	sprintf(buf, "Serial Number    : 0x%08x\n",
-		sd->Serial);
-	shell_print(buf);
-
-	sprintf(buf, "Manufacture Date : %02d-%d\n",
-		sd->ManufacturingMonth, 2000 + sd->ManufacturingYear);
-	shell_print(buf);
-
-	sprintf(buf, "Capacity         : %u blocks\n",
-		sd->Capacity);
-	shell_print(buf);
-}
 
 /**
  * @brief Convert block number to internal SD address
@@ -455,14 +416,14 @@ void sd_info_print(SD *sd)
  * @param block Block number
  * @return Internal Address
  */
-static u32r _sd_block_addr(SD *sd, u32r block)
+static uint32_t _sd_block_addr(SD *sd, uint32_t block)
 {
 	return sd->CardType & SD_HC ? block : (block << SD_BLOCK_SIZE_POT);
 }
 
-static u32r _sd_wait_ready(int target)
+static uint32_t _sd_wait_ready(int target)
 {
-	u16r i;
+	uint16_t i;
 	for(i = 0; spi_ll_xchg(0xFF) != target; ++i)
 	{
 		if(i == 0xFFFF)
@@ -475,12 +436,15 @@ static u32r _sd_wait_ready(int target)
 	return SD_SUCCESS;
 }
 
-SD_Status sd_read_block(SD *sd, u32r block, u8 *data)
+int sd_read_block(SD *sd, uint32_t block, uint8_t *data)
 {
-	u16r i;
+	int ret;
+	uint16_t i;
 	sd_ll_select();
-	PROPAGATE(_sd_command_try(CMD_READ_SINGLE_BLOCK, _sd_block_addr(sd, block)));
-	PROPAGATE(_sd_wait_ready(0xFE));
+	ret = _sd_command_try(CMD_READ_SINGLE_BLOCK, _sd_block_addr(sd, block));
+	if(ret) { return ret; }
+	ret = _sd_wait_ready(0xFE);
+	if(ret) { return ret; }
 	for(i = 0; i < SD_BLOCK_SIZE; ++i)
 	{
 		data[i] = spi_ll_xchg(0xFF);
@@ -493,11 +457,13 @@ SD_Status sd_read_block(SD *sd, u32r block, u8 *data)
 	return SD_SUCCESS;
 }
 
-SD_Status sd_write_block(SD *sd, u32r block, const u8 *data)
+int sd_write_block(SD *sd, uint32_t block, const uint8_t *data)
 {
-	u16r i;
+	int ret;
+	uint16_t i;
 	sd_ll_select();
-	PROPAGATE(_sd_command_try(CMD_WRITE_SINGLE_BLOCK, _sd_block_addr(sd, block)));
+	ret = _sd_command_try(CMD_WRITE_SINGLE_BLOCK, _sd_block_addr(sd, block));
+	if(ret) { return ret; }
 	spi_ll_xchg(0xFE);
 	for(i = 0; i < SD_BLOCK_SIZE; ++i)
 	{
@@ -506,32 +472,177 @@ SD_Status sd_write_block(SD *sd, u32r block, const u8 *data)
 
 	spi_ll_xchg(0xFF);
 	spi_ll_xchg(0xFF);
-	PROPAGATE(_sd_wait_ready(0xFF));
+	ret = _sd_wait_ready(0xFF);
+	if(ret) { return ret; }
 	spi_ll_xchg(0xFF);
 	sd_ll_deselect();
 	return SD_SUCCESS;
 }
 
-SD_Status sd_read(SD *sd, u32r start, u32r count, void *data)
+int sd_read(SD *sd, uint32_t start, uint32_t count, void *data)
 {
-	u32r end = start + count;
-	u8 *data8 = data;
+	uint32_t end = start + count;
+	uint8_t *data8 = data;
 	for(; start < end; ++start)
 	{
-		PROPAGATE(sd_read_block(sd, start, data8));
+		int ret = sd_read_block(sd, start, data8);
+		if(ret) { return ret; }
 		data8 += SD_BLOCK_SIZE;
 	}
 
 	return SD_SUCCESS;
 }
 
-SD_Status sd_write(SD *sd, u32r start, u32r count, const void *data)
+int sd_read_multiple_blocks(SD *sd, uint32_t start, uint32_t count, void *data)
 {
-	u32r end = start + count;
-	const u8 *data8 = data;
+	uint32_t block;
+	uint32_t i;
+	uint8_t *data8 = (uint8_t *)data;
+	uint8_t response;
+	uint8_t stop_response;
+
+	if(count == 0)
+	{
+		return SD_SUCCESS;
+	}
+
+	sd_ll_select();
+	_sd_command_start(CMD_READ_MULTIPLE_BLOCK, _sd_block_addr(sd, start));
+	spi_ll_xchg(0xFF);
+
+	for(i = 0; i < 10; ++i)
+	{
+		response = spi_ll_xchg(0xFF);
+		if(response != 0xFF)
+		{
+			break;
+		}
+	}
+
+	if(response != 0x00)
+	{
+		sd_ll_deselect();
+		return (i >= 10) ? SD_TIMEOUT : SD_FAILURE;
+	}
+
+	for(block = 0; block < count; ++block)
+	{
+		for(i = 0; ; ++i)
+		{
+			response = spi_ll_xchg(0xFF);
+			if(response == 0xFE)
+			{
+				break;
+			}
+
+			if(response != 0xFF)
+			{
+				goto read_error;
+			}
+
+			if(i >= 1000000UL)
+			{
+				goto read_timeout;
+			}
+		}
+
+		for(i = 0; i < SD_BLOCK_SIZE; ++i)
+		{
+			data8[i] = spi_ll_xchg(0xFF);
+		}
+
+		spi_ll_xchg(0xFF);
+		spi_ll_xchg(0xFF);
+		data8 += SD_BLOCK_SIZE;
+	}
+
+	_sd_command_start(CMD_STOP_TRANSMISSION, 0);
+	spi_ll_xchg(0xFF);
+	spi_ll_xchg(0xFF);
+	for(i = 0; i < 10; ++i)
+	{
+		stop_response = spi_ll_xchg(0xFF);
+		if(stop_response != 0xFF)
+		{
+			break;
+		}
+	}
+
+	if(stop_response != 0x00)
+	{
+		sd_ll_deselect();
+		return (i >= 10) ? SD_TIMEOUT : SD_FAILURE;
+	}
+
+	for(i = 0; i < 1000000UL; ++i)
+	{
+		if(spi_ll_xchg(0xFF) == 0xFF)
+		{
+			sd_ll_deselect();
+			return SD_SUCCESS;
+		}
+	}
+
+	sd_ll_deselect();
+	return SD_TIMEOUT;
+
+read_error:
+	_sd_command_start(CMD_STOP_TRANSMISSION, 0);
+	spi_ll_xchg(0xFF);
+	spi_ll_xchg(0xFF);
+	for(i = 0; i < 10; ++i)
+	{
+		stop_response = spi_ll_xchg(0xFF);
+		if(stop_response != 0xFF)
+		{
+			break;
+		}
+	}
+
+	for(i = 0; i < 1000000UL; ++i)
+	{
+		if(spi_ll_xchg(0xFF) == 0xFF)
+		{
+			break;
+		}
+	}
+
+	sd_ll_deselect();
+	return SD_FAILURE;
+
+read_timeout:
+	_sd_command_start(CMD_STOP_TRANSMISSION, 0);
+	spi_ll_xchg(0xFF);
+	spi_ll_xchg(0xFF);
+	for(i = 0; i < 10; ++i)
+	{
+		stop_response = spi_ll_xchg(0xFF);
+		if(stop_response != 0xFF)
+		{
+			break;
+		}
+	}
+
+	for(i = 0; i < 1000000UL; ++i)
+	{
+		if(spi_ll_xchg(0xFF) == 0xFF)
+		{
+			break;
+		}
+	}
+
+	sd_ll_deselect();
+	return SD_TIMEOUT;
+}
+
+int sd_write(SD *sd, uint32_t start, uint32_t count, const void *data)
+{
+	uint32_t end = start + count;
+	const uint8_t *data8 = data;
 	for(; start < end; ++start)
 	{
-		PROPAGATE(sd_write_block(sd, start, data8));
+		int ret = sd_write_block(sd, start, data8);
+		if(ret) { return ret; }
 		data8 += SD_BLOCK_SIZE;
 	}
 

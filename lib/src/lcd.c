@@ -119,26 +119,16 @@ static const uint8_t _lcd_init_cmds[] =
 	0x55
 };
 
-static void lcd_param0(void)
+static void lcd_param(int param)
 {
 	lcd_dc_1();
 	lcd_cs_0();
 	spi_ll_xchg(0);
-}
-
-static void lcd_param1(int param)
-{
 	spi_ll_xchg(param);
 	lcd_cs_1();
 }
 
-void lcd_param(int param)
-{
-	lcd_param0();
-	lcd_param1(param);
-}
-
-void lcd_cmd(int cmd)
+static void lcd_cmd(int cmd)
 {
 	lcd_dc_0();
 	lcd_cs_0();
@@ -270,11 +260,49 @@ void lcd_rect(int x, int y, int w, int h, int color)
 	lcd_window_start(x, y, w, h);
 	while(count--)
 	{
-		spi_ll_xchg(color_hi);
-		spi_ll_xchg(color_lo);
+		while(!(SPI1->SR & SPI_SR_TXE)) {}
+		SPI1->DR = color_hi;
+		while(!(SPI1->SR & SPI_SR_TXE)) {}
+		SPI1->DR = color_lo;
+		while(!(SPI1->SR & SPI_SR_RXNE)) {}
+		(void)SPI1->DR;
+		while(!(SPI1->SR & SPI_SR_RXNE)) {}
+		(void)SPI1->DR;
+
+		//spi_ll_xchg(color_hi);
+		//spi_ll_xchg(color_lo);
 	}
 
-	lcd_window_end();
+	while(SPI1->SR & SPI_SR_BSY) {}
+
+	lcd_cs_1();
+}
+
+void lcd_frame(int x, int y, int w, int h, const uint8_t *frame)
+{
+	int count = w * h;
+
+	const uint16_t *palette = (const uint16_t *)frame;
+	const uint8_t *img = frame + 512;
+
+	lcd_window_start(x, y, w, h);
+
+	while(count--)
+	{
+		int color = palette[*img++];
+
+		while(!(SPI1->SR & SPI_SR_TXE)) {}
+		SPI1->DR = color >> 8;
+		while(!(SPI1->SR & SPI_SR_TXE)) {}
+		SPI1->DR = color & 0xFF;
+		while(!(SPI1->SR & SPI_SR_RXNE)) {}
+		(void)SPI1->DR;
+		while(!(SPI1->SR & SPI_SR_RXNE)) {}
+		(void)SPI1->DR;
+	}
+
+	while(SPI1->SR & SPI_SR_BSY) {}
+	lcd_cs_1();
 }
 
 void lcd_callback(int x, int y, int w, int h, void *handle,
@@ -292,6 +320,11 @@ void lcd_callback(int x, int y, int w, int h, void *handle,
 	}
 
 	lcd_window_end();
+}
+
+void lcd_clear(int color)
+{
+	lcd_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, color);
 }
 
 void lcd_init(int color)

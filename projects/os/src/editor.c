@@ -220,11 +220,7 @@ static int syntax_color(const char *line, int len, int i, int *fg)
 		for(; i < len && is_ident(c = line[i]); ++i) {}
 
 		tt = nanoc_keyword_detect(line + start, i - start);
-		if(tt == NANOC_TT_INT)
-		{
-			color = TERMINAL_FG_DARK_BLUE;
-		}
-		else if(tt != NANOC_TT_IDENTIFIER)
+		if(tt != NANOC_TT_IDENTIFIER)
 		{
 			color = TERMINAL_FG_MAGENTA;
 		}

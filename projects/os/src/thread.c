@@ -21,6 +21,6 @@ void thread_init(uint32_t stack, void (*fn)(void))
 {
 	threads.Sps[threads.Cnt++] = stack;
 	((uint32_t *)stack)[-1] = (uint32_t)fn;
-	setsp(stack);
+	//setsp(stack);
 	fn();
 }

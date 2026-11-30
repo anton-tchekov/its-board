@@ -9,7 +9,7 @@
 #include "stm32f4xx_hal.h"
 
 #define GPIO_MODE_AF      0x02
-#define GPIO_SPEED_50MHZ  0x02
+#define GPIO_SPEED        0x03
 #define GPIO_PUPD_DOWN    0x02
 
 void spi_ll_init(void)
@@ -23,9 +23,9 @@ void spi_ll_init(void)
 		(GPIO_MODE_AF << (7 * 2));
 
 	GPIOA->OSPEEDR |=
-		(GPIO_SPEED_50MHZ << (5 * 2)) |
-		(GPIO_SPEED_50MHZ << (6 * 2)) |
-		(GPIO_SPEED_50MHZ << (7 * 2));
+		(GPIO_SPEED << (5 * 2)) |
+		(GPIO_SPEED << (6 * 2)) |
+		(GPIO_SPEED << (7 * 2));
 
 	GPIOA->PUPDR |= (GPIO_PUPD_DOWN << (5 * 2));
 
@@ -34,20 +34,23 @@ void spi_ll_init(void)
 		(GPIO_AF5_SPI1 << (6 * 4)) |
 		(GPIO_AF5_SPI1 << (7 * 4));
 
-	
 	spi_ll_fast();
-
 }
 
 void spi_ll_fast(void)
 {
-	SPI1->CR1 &= ~(1 << 6);
-	SPI1->CR1 = (1 << 9) | (1 << 8) | (1 << 2) |
-		(SPI_BAUDRATEPRESCALER_16 & SPI_CR1_BR_Msk);
-	
+	SPI1->CR1 &= ~SPI_CR1_SPE;
+
+	SPI1->CR1 =
+		SPI_CR1_MSTR |
+		SPI_CR1_SSM |
+		SPI_CR1_SSI |
+		(SPI_BAUDRATEPRESCALER_4 & SPI_CR1_BR_Msk);
+
 	SPI1->CR2 = 0;
 	SPI1->I2SCFGR &= ~SPI_I2SCFGR_I2SMOD;
-	SPI1->CR1 |= (1 << 6);
+
+	SPI1->CR1 |= SPI_CR1_SPE;
 }
 
 void spi_ll_slow(void)
@@ -55,17 +58,8 @@ void spi_ll_slow(void)
 	SPI1->CR1 &= ~(1 << 6);
 	SPI1->CR1 = (1 << 9) | (1 << 8) | (1 << 2) |
 		(SPI_BAUDRATEPRESCALER_256 & SPI_CR1_BR_Msk);
-	
+
 	SPI1->CR2 = 0;
 	SPI1->I2SCFGR &= ~SPI_I2SCFGR_I2SMOD;
 	SPI1->CR1 |= (1 << 6);
-}
-
-int spi_ll_xchg(int val)
-{
-	while(!(SPI1->SR & SPI_SR_TXE)) {}
-	SPI1->DR = val;
-	while(!(SPI1->SR & SPI_SR_RXNE)) {}
-	while(SPI1->SR & SPI_SR_BSY) {}
-	return SPI1->DR;
 }

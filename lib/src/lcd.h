@@ -39,13 +39,13 @@ enum LCD_Orientation
 	D2U_R2L
 };
 
-void lcd_param(int param);
-void lcd_cmd(int cmd);
 void lcd_emit(int color);
 
 void lcd_init(int color);
 void lcd_reset(void);
 int lcd_color(int r, int g, int b);
+void lcd_clear(int color);
+void lcd_frame(int x, int y, int w, int h, const uint8_t *frame);
 
 void lcd_set_orientation(int orientation);
 
