@@ -63,6 +63,8 @@
 #define SKIP_SECONDS    30
 #define PLAYER_SKIP       (FRAME_BLOCKS * FPS * SKIP_SECONDS)
 
+#define AUDIO_INTERVAL    (125 * 1000 * TICKS_PER_US)
+
 enum
 {
 	MODE_PLAYER,
@@ -98,13 +100,13 @@ static uint32_t player_end = 0;
 static uint32_t player_cur = 0;
 static uint32_t player_start = 0;
 static int old_px = 0;
+static uint32_t start_ticks = 0;
+static bool first_start;
 
 #define NO_BUFFER -1
 
-static uint8_t player_buf[2 * AUDIO_SIZE];
-static int player_buf_idx = 0;
-static volatile int player_swap_flag;
-static volatile int player_read_offset, player_write_offset;
+static uint8_t audio_buf[2][AUDIO_SIZE];
+static int cur_buf = 0;
 
 static void log(const char *buf)
 {
@@ -250,17 +252,14 @@ static void file_selector_update(uint32_t now_ms)
 
 	if(enter_pressed)
 	{
-		GPIOE->BSRR = 1;
 		lcd_clear(COLOR_BLACK);
-		GPIOE->BSRR = 2;
 		font_str(16, 16, file_index[selected_index].name, COLOR_WHITE, COLOR_BLACK, Terminus16_Bold);
-		GPIOE->BSRR = 3;
 		mode = MODE_PLAYER;
 		player_start = file_index[selected_index].start;
 		player_cur = player_start;
 		player_end = file_index[selected_index].end;
 		old_px = 0;
-		GPIOE->BSRR = 4;
+		first_start = true;
 	}
 
 	if(up_pressed && selected_index > 0)
@@ -362,8 +361,37 @@ static void read_index(SD *sd)
 	}
 }
 
+static void DAC_PlayBuffer(uint8_t *buffer, uint16_t length)
+{
+	// Stop DMA stream
+	DMA1_Stream5->CR &= ~DMA_SxCR_EN;
+	while (DMA1_Stream5->CR & DMA_SxCR_EN)
+	{
+	}
+
+	// Clear DMA flags
+	DMA1->HIFCR = 0x0F400000;
+
+	// Set new buffer
+	DMA1_Stream5->M0AR = (uint32_t)buffer;
+
+	// Set number of samples
+	DMA1_Stream5->NDTR = length;
+
+	// Restart DMA
+	DMA1_Stream5->CR |= DMA_SxCR_EN;
+}
+
+static void silentium(void)
+{
+	memset(audio_buf[cur_buf], 127, AUDIO_SIZE);
+	DAC_PlayBuffer(audio_buf[cur_buf], AUDIO_SIZE);
+	cur_buf = !cur_buf;
+}
+
 static void exit_player(void)
 {
+	silentium();
 	mode = MODE_INDEX;
 	lcd_clear(COLOR_BLACK);
 	draw_current_page();
@@ -384,7 +412,25 @@ static void draw_frame(SD *sd, bool audio)
 
 	if(audio)
 	{
-		memcpy(player_buf + player_write_offset, frame + OFFSET_AUDIO, AUDIO_SIZE);
+		memcpy(audio_buf[cur_buf], frame + OFFSET_AUDIO, AUDIO_SIZE);
+
+		if(first_start)
+		{
+			start_ticks = timer_get();
+			first_start = false;
+		}
+		else
+		{
+			while ((uint32_t)(timer_get() - start_ticks) < AUDIO_INTERVAL)
+			{
+				// Wait
+			}
+
+			start_ticks += AUDIO_INTERVAL;
+		}
+
+		DAC_PlayBuffer(audio_buf[cur_buf], AUDIO_SIZE);
+		cur_buf = !cur_buf;
 	}
 
 	spi_22mhz();
@@ -402,131 +448,59 @@ static void draw_frame(SD *sd, bool audio)
 		exit_player();
 	}
 
+#if PRINT_DEBUG_TIMES
 	timer_delta_str(buf, tm - t0);
 	font_str(480 - 80, 5, buf, COLOR_WHITE, COLOR_BLACK, Terminus16);
 
 	timer_delta_str(buf, t1 - tm);
 	font_str(480 - 80, 21, buf, COLOR_WHITE, COLOR_BLACK, Terminus16);
+#endif
 
 	progress_update();
 }
 
-
-void PWM_Init(void)
+static void DAC_DMA_Init(void)
 {
-	// Enable GPIOE clock
-	RCC->AHB1ENR |= RCC_AHB1ENR_GPIOEEN;
+	// Enable GPIOA, DAC, DMA1 and TIM6 clocks
+	RCC->AHB1ENR |= RCC_AHB1ENR_GPIOAEN | RCC_AHB1ENR_DMA1EN;
+	RCC->APB1ENR |= RCC_APB1ENR_DACEN | RCC_APB1ENR_TIM6EN;
 
-	// Enable TIM9 clock (APB2)
-	RCC->APB2ENR |= RCC_APB2ENR_TIM9EN;
+	// PA4 analog mode
+	GPIOA->MODER |= (3U << 8);
 
-	// PE5 alternate function mode
-	GPIOE->MODER &= ~(3U << (5 * 2));
-	GPIOE->MODER |=  (2U << (5 * 2));
+	// DAC channel 1: TIM6 trigger, DMA enabled
+	DAC->CR = (1U << 2) | (1U << 12) | 1U;
 
-	// PE5 = AF3 (TIM9_CH1)
-	GPIOE->AFR[0] &= ~(0xFU << (5 * 4));
-	GPIOE->AFR[0] |=  (3U << (5 * 4));
+	// TIM6: 48 kHz (90 MHz / 1875)
+	TIM6->PSC = 0;
+	TIM6->ARR = 1874;
+	TIM6->CR2 = (2U << 4); // TRGO = update event
+	TIM6->EGR = TIM_EGR_UG;
+	TIM6->SR = 0;
 
-	// Configure TIM9
-	TIM9->CR1 = 0;
+	// DMA1 Stream 5, Channel 7
+	DMA1_Stream5->CR = 0;
+	while (DMA1_Stream5->CR & DMA_SxCR_EN) {}
 
-	// 90 MHz / 9 = 10 MHz
-	TIM9->PSC = 8;
+	DMA1->HIFCR = 0x0F400000;
 
-	// 8-bit resolution
-	TIM9->ARR = 255;
+	DMA1_Stream5->PAR = (uint32_t)&DAC->DHR8R1;
+	DMA1_Stream5->M0AR = (uint32_t)audio_buf[1];
+	DMA1_Stream5->NDTR = AUDIO_SIZE;
 
-	// PWM mode 1, channel 1
-	TIM9->CCMR1 &= ~(7U << 4);
-	TIM9->CCMR1 |=  (6U << 4);
+	DMA1_Stream5->CR =
+		(7U << DMA_SxCR_CHSEL_Pos) |
+		(2U << DMA_SxCR_PL_Pos) |
+		DMA_SxCR_MINC |
+		DMA_SxCR_CIRC |
+		(1U << DMA_SxCR_DIR_Pos);
 
-	// Enable preload
-	TIM9->CCMR1 |= (1U << 3);
+	// Enable DMA and DAC
+	DMA1_Stream5->CR |= DMA_SxCR_EN;
+	DAC->CR |= (1U << 0);
 
-	// Enable channel 1 output
-	TIM9->CCER |= (1U << 0);
-
-	// Initial duty cycle: 50%
-	TIM9->CCR1 = 128;
-
-	// Auto-reload preload
-	TIM9->CR1 |= (1U << 7);
-
-	// Generate update event
-	TIM9->EGR = 1U;
-
-	// Start timer
-	TIM9->CR1 |= (1U << 0);
-}
-
-static void PWM_SetDuty(uint8_t duty)
-{
-	TIM9->CCR1 = duty;
-}
-
-void TIM3_Init_48kHz(void)
-{
-	// Enable TIM3 peripheral clock (APB1)
-	RCC->APB1ENR |= RCC_APB1ENR_TIM3EN;
-
-	// Ensure peripheral clock is active
-	(void)RCC->APB1ENR;
-
-	// Stop timer
-	TIM3->CR1 = 0;
-
-	// Prescaler: divide by 1
-	TIM3->PSC = 0;
-
-	// Auto-reload: 90 MHz / 48 kHz = 1875
-	TIM3->ARR = (TIMER_FREQUENCY / ISR_FREQUENCY) - 1;
-
-	// Counter starts at zero
-	TIM3->CNT = 0;
-
-	// Generate update event to load prescaler
-	TIM3->EGR = TIM_EGR_UG;
-
-	// Clear pending update flag
-	TIM3->SR = 0;
-
-	// Enable update interrupt
-	TIM3->DIER |= TIM_DIER_UIE;
-
-	// Enable TIM3 interrupt in NVIC
-	NVIC_SetPriority(TIM3_IRQn, 1);
-	NVIC_EnableIRQ(TIM3_IRQn);
-
-	// Enable timer
-	TIM3->CR1 |= TIM_CR1_CEN;
-}
-
-// TIM3 interrupt handler
-void TIM3_IRQHandler(void)
-{
-	static int i = 0;
-	if(TIM3->SR & TIM_SR_UIF)
-	{
-		// Clear interrupt flag
-		TIM3->SR = ~TIM_SR_UIF;
-
-		GPIOD->BSRR = 0xFF << 16;
-		GPIOD->BSRR = (i >> 15) & 0xFF;
-		i++;
-
-		/*PWM_SetDuty(player_buf[player_read_offset + player_buf_idx++]);
-
-		if(player_buf_idx == AUDIO_SIZE)
-		{
-			player_buf_idx = 0;
-			int tmp = player_read_offset;
-			player_read_offset = player_write_offset;
-			player_write_offset = tmp;
-
-			player_swap_flag = 1;
-		}*/
-	}
+	// Start sampling timer
+	TIM6->CR1 |= TIM_CR1_CEN;
 }
 
 int main(void)
@@ -535,9 +509,11 @@ int main(void)
 	SD sd;
 
 	its_board_init();
-
 	timer_init();
 	lcd_init(COLOR_BLACK);
+
+	DAC_DMA_Init();
+
 	int ret = sd_init(&sd);
 	snprintf(buf, sizeof(buf), "SD Status = %d", ret);
 	log(buf);
@@ -552,12 +528,6 @@ int main(void)
 
 	read_index(&sd);
 	draw_current_page();
-
-
-	PWM_Init();
-	TIM3_Init_48kHz();
-	__enable_irq();
-	NVIC_DisableIRQ(TIM3_IRQn);
 
 	uint32_t last_idr = 0;
 	bool play = true;
@@ -585,6 +555,7 @@ int main(void)
 					play = !play;
 					if(!play)
 					{
+						silentium();
 						draw_pause();
 					}
 				}
@@ -628,13 +599,7 @@ int main(void)
 
 				if(play)
 				{
-					//if(player_swap_flag)
-					{
-						draw_frame(&sd, true);
-						player_swap_flag = 0;
-					}
-
-					delay_ms(1);
+					draw_frame(&sd, true);
 				}
 				else
 				{

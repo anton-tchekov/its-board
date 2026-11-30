@@ -437,10 +437,17 @@ char *filter =
 		NULL
 	};
 
-	char *audio_args[] =
+	/*char *audio_args[] =
 	{
 		"ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
 		"-i", argv[1], "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "48000",
+		"-c:a", "pcm_u8", "-f", "u8", audio_path, NULL
+	};*/
+
+	char *audio_args[] =
+	{
+		"ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+		"-i", argv[1], "-map", "0:a:1", "-vn", "-ac", "1", "-ar", "48000",
 		"-c:a", "pcm_u8", "-f", "u8", audio_path, NULL
 	};
 
