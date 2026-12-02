@@ -268,9 +268,6 @@ void lcd_rect(int x, int y, int w, int h, int color)
 		(void)SPI1->DR;
 		while(!(SPI1->SR & SPI_SR_RXNE)) {}
 		(void)SPI1->DR;
-
-		//spi_ll_xchg(color_hi);
-		//spi_ll_xchg(color_lo);
 	}
 
 	while(SPI1->SR & SPI_SR_BSY) {}
@@ -281,12 +278,10 @@ void lcd_rect(int x, int y, int w, int h, int color)
 void lcd_frame(int x, int y, int w, int h, const uint8_t *frame)
 {
 	int count = w * h;
-
 	const uint16_t *palette = (const uint16_t *)frame;
-	const uint8_t *img = frame + 512;
+	const uint8_t *img = frame + 256 * sizeof(uint16_t);
 
 	lcd_window_start(x, y, w, h);
-
 	while(count--)
 	{
 		int color = palette[*img++];

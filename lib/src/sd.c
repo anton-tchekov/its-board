@@ -12,12 +12,6 @@
 #include <stdio.h>
 #include <inttypes.h>
 
-/** SD card block size in bytes */
-#define SD_BLOCK_SIZE           512
-
-/** SD card block size as a power of two */
-#define SD_BLOCK_SIZE_POT         9
-
 /** SD go to idle state command */
 #define CMD_GO_IDLE_STATE      0x00
 
@@ -62,6 +56,9 @@
 
 /** SD illegal command */
 #define ILLEGAL_CMD            (1 << 2)
+
+SD sd_data;
+SD *sd = &sd_data;
 
 static void _sd_command_start(uint8_t cmd, uint32_t arg)
 {
@@ -124,8 +121,7 @@ static int _sd_command_try(uint8_t cmd, uint32_t arg)
 	return SD_SUCCESS;
 }
 
-
-int _sd_init(SD *sd)
+int _sd_init(void)
 {
 	uint8_t response;
 	uint16_t i;
@@ -241,7 +237,7 @@ int _sd_init(SD *sd)
 	return SD_SUCCESS;
 }
 
-int _sd_info(SD *sd)
+int _sd_info(void)
 {
 	uint8_t i, b, csd_read_bl_len, csd_c_size_mult, csd_structure;
 	uint16_t j, csd_c_size;
@@ -395,14 +391,14 @@ int _sd_info(SD *sd)
 	return SD_SUCCESS;
 }
 
-int sd_init(SD *sd)
+int sd_init(void)
 {
 	int ret;
 
-	ret = _sd_init(sd);
+	ret = _sd_init();
 	if(ret) { return ret; }
 
-	ret = _sd_info(sd);
+	ret = _sd_info();
 	if(ret) { return ret; }
 
 	return 0;
@@ -416,7 +412,7 @@ int sd_init(SD *sd)
  * @param block Block number
  * @return Internal Address
  */
-static uint32_t _sd_block_addr(SD *sd, uint32_t block)
+static uint32_t _sd_block_addr(uint32_t block)
 {
 	return sd->CardType & SD_HC ? block : (block << SD_BLOCK_SIZE_POT);
 }
@@ -436,12 +432,12 @@ static uint32_t _sd_wait_ready(int target)
 	return SD_SUCCESS;
 }
 
-int sd_read_block(SD *sd, uint32_t block, uint8_t *data)
+int sd_read_block(uint32_t block, uint8_t *data)
 {
 	int ret;
 	uint16_t i;
 	sd_ll_select();
-	ret = _sd_command_try(CMD_READ_SINGLE_BLOCK, _sd_block_addr(sd, block));
+	ret = _sd_command_try(CMD_READ_SINGLE_BLOCK, _sd_block_addr(block));
 	if(ret) { return ret; }
 	ret = _sd_wait_ready(0xFE);
 	if(ret) { return ret; }
@@ -457,12 +453,12 @@ int sd_read_block(SD *sd, uint32_t block, uint8_t *data)
 	return SD_SUCCESS;
 }
 
-int sd_write_block(SD *sd, uint32_t block, const uint8_t *data)
+int sd_write_block(uint32_t block, const uint8_t *data)
 {
 	int ret;
 	uint16_t i;
 	sd_ll_select();
-	ret = _sd_command_try(CMD_WRITE_SINGLE_BLOCK, _sd_block_addr(sd, block));
+	ret = _sd_command_try(CMD_WRITE_SINGLE_BLOCK, _sd_block_addr(block));
 	if(ret) { return ret; }
 	spi_ll_xchg(0xFE);
 	for(i = 0; i < SD_BLOCK_SIZE; ++i)
@@ -479,13 +475,13 @@ int sd_write_block(SD *sd, uint32_t block, const uint8_t *data)
 	return SD_SUCCESS;
 }
 
-int sd_read(SD *sd, uint32_t start, uint32_t count, void *data)
+int sd_read(uint32_t start, uint32_t count, void *data)
 {
 	uint32_t end = start + count;
 	uint8_t *data8 = data;
 	for(; start < end; ++start)
 	{
-		int ret = sd_read_block(sd, start, data8);
+		int ret = sd_read_block(start, data8);
 		if(ret) { return ret; }
 		data8 += SD_BLOCK_SIZE;
 	}
@@ -493,7 +489,7 @@ int sd_read(SD *sd, uint32_t start, uint32_t count, void *data)
 	return SD_SUCCESS;
 }
 
-int sd_read_multiple_blocks(SD *sd, uint32_t start, uint32_t count, void *data)
+int sd_read_multiple_blocks(uint32_t start, uint32_t count, void *data)
 {
 	uint32_t block;
 	uint32_t i;
@@ -507,7 +503,7 @@ int sd_read_multiple_blocks(SD *sd, uint32_t start, uint32_t count, void *data)
 	}
 
 	sd_ll_select();
-	_sd_command_start(CMD_READ_MULTIPLE_BLOCK, _sd_block_addr(sd, start));
+	_sd_command_start(CMD_READ_MULTIPLE_BLOCK, _sd_block_addr(start));
 	spi_ll_xchg(0xFF);
 
 	for(i = 0; i < 10; ++i)
@@ -635,13 +631,13 @@ read_timeout:
 	return SD_TIMEOUT;
 }
 
-int sd_write(SD *sd, uint32_t start, uint32_t count, const void *data)
+int sd_write(uint32_t start, uint32_t count, const void *data)
 {
 	uint32_t end = start + count;
 	const uint8_t *data8 = data;
 	for(; start < end; ++start)
 	{
-		int ret = sd_write_block(sd, start, data8);
+		int ret = sd_write_block(start, data8);
 		if(ret) { return ret; }
 		data8 += SD_BLOCK_SIZE;
 	}

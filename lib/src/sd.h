@@ -20,6 +20,12 @@
 /** SDHC card type */
 #define SD_HC                  (1 << 2)
 
+/** SD card block size in bytes */
+#define SD_BLOCK_SIZE           512
+
+/** SD card block size as a power of two */
+#define SD_BLOCK_SIZE_POT         9
+
 /** SD card data */
 typedef struct
 {
@@ -51,6 +57,8 @@ typedef struct
 	uint8_t CardType;
 } SD;
 
+extern SD *sd;
+
 enum
 {
 	SD_SUCCESS,
@@ -61,10 +69,9 @@ enum
 /**
  * @brief Get SD card capacity
  *
- * @param sd Pointer to SD card struct
  * @return Capacity in 512-byte blocks
  */
-static inline uint32_t sd_size(SD *sd)
+static inline uint32_t sd_size(void)
 {
 	return sd->Capacity;
 }
@@ -74,7 +81,7 @@ static inline uint32_t sd_size(SD *sd)
  *
  * @return Status code
  */
-int sd_init(SD *sd);
+int sd_init(void);
 
 /**
  * @brief Read multiple 512-byte blocks from SD-card
@@ -84,9 +91,7 @@ int sd_init(SD *sd);
  * @param buf Pointer to buffer for read data
  * @return Status code
  */
-int sd_read(SD *sd, uint32_t start, uint32_t count, void *data);
-
-int sd_read_multiple_blocks(SD *sd, uint32_t start, uint32_t count, void *data);
+int sd_read(uint32_t start, uint32_t count, void *data);
 
 /**
  * @brief Write multiple 512-byte blocks to SD-card
@@ -96,6 +101,8 @@ int sd_read_multiple_blocks(SD *sd, uint32_t start, uint32_t count, void *data);
  * @param buf Pointer to buffer with data to write
  * @return Status code
  */
-int sd_write(SD *sd, uint32_t start, uint32_t count, const void *data);
+int sd_write(uint32_t start, uint32_t count, const void *data);
+
+int sd_read_multiple_blocks(uint32_t start, uint32_t count, void *data);
 
 #endif /* __SD_H__ */
